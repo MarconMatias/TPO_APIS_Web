@@ -14,11 +14,10 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useAuthStore } from '../store/authStore';
 import { useCartStore } from '../store/cartStore';
 import { useToastStore } from '../store/toastStore';
+import { consultarStock, maximoPermitido } from '../util/stock';
 import styles from './ProductDetail.module.scss';
 
-const VISTAS = ['Frente', 'Detalle', 'Perfil', 'Caja'];
-
-/** /producto/:id → GET /productos/{id} ({ producto, descripcion, talles, sugeridos }). */
+/** /producto/:id → GET /productos/{id} ({ producto, descripcion, imagenes, talles, sugeridos }). */
 export function ProductDetail() {
   const { id: param } = useParams();
   const id = Number(param);
@@ -77,40 +76,68 @@ export function ProductDetail() {
 
 function FichaProducto({ detalle }) {
   const { producto, descripcion, talles, sugeridos } = detalle;
+  // Galería: portada ("Frente") + vistas extra cargadas en la base (Detalle, Perfil, Caja…).
+  // Sin imágenes queda el lugar reservado con el nombre del producto.
+  const imagenes = detalle.imagenes?.length > 0 ? detalle.imagenes : [{ vista: 'Frente', url: producto.imagenUrl }];
   const navigate = useNavigate();
   const agregar = useCartStore((s) => s.agregar);
   const cliente = useAuthStore((s) => s.cliente);
   const mostrarAviso = useToastStore((s) => s.mostrar);
 
-  /** Un talle con stock en 0 solo se bloquea si el producto es de entrega inmediata (por encargo se pide al proveedor). */
+  /** Un talle sin unidades solo se bloquea si el producto es de entrega inmediata (por encargo se pide al proveedor). */
   const disponible = (stockUnidades) => !producto.enStock || stockUnidades > 0;
   const tallesDisponibles = talles.filter((t) => disponible(t.stockUnidades));
 
   const [talle, setTalle] = useState(talles.length === 1 && tallesDisponibles.length === 1 ? talles[0].talle : null);
   const [faltaTalle, setFaltaTalle] = useState(false);
-  const [vista, setVista] = useState('Frente');
+  const [vista, setVista] = useState(imagenes[0].vista);
+  const actual = imagenes.find((img) => img.vista === vista) ?? imagenes[0];
   const primerTalleRef = useRef(null);
 
-  /** Devuelve false (y lleva el foco a los talles) si todavía no se eligió uno. */
-  const agregarAlCarrito = () => {
+  const [verificando, setVerificando] = useState(false);
+
+  /**
+   * Consulta el stock vigente en la base (GET /productos/stock) y suma una unidad solo si alcanza,
+   * teniendo en cuenta lo que ya hay en el carrito. Devuelve false (y avisa) si no se pudo.
+   */
+  const agregarAlCarrito = async () => {
     if (!talle) {
       setFaltaTalle(true);
       primerTalleRef.current?.focus();
       return false;
     }
-    agregar(producto.id, talle);
-    return true;
+    setVerificando(true);
+    try {
+      const stock = await consultarStock([producto.id]);
+      const maximo = maximoPermitido(stock, producto.id, talle);
+      if (agregar(producto.id, talle, maximo)) return true;
+      const enCarrito = useCartStore.getState().items.find((i) => i.productoId === producto.id && i.talle === talle)?.cantidad ?? 0;
+      mostrarAviso(
+        maximo === 0
+          ? `El talle ${talle} se quedó sin stock.`
+          : `${maximo === 1 ? 'Solo queda 1 unidad' : `Solo quedan ${maximo} unidades`} del talle ${talle} y ya tenés ${enCarrito} en el carrito.`,
+        { label: 'Ver carrito', to: '/carrito' },
+      );
+      return false;
+    } catch (err) {
+      console.error('Fallo al verificar el stock:', err);
+      mostrarAviso('No pudimos verificar el stock. Probá de nuevo.');
+      return false;
+    } finally {
+      setVerificando(false);
+    }
   };
 
-  const handleSubmit = (e) => {
+  const handleSubmit = async (e) => {
     e.preventDefault();
-    if (agregarAlCarrito()) {
+    if (verificando) return;
+    if (await agregarAlCarrito()) {
       mostrarAviso(`${producto.nombre} · talle ${talle} agregado al carrito`, { label: 'Ver carrito', to: '/carrito' });
     }
   };
 
-  const comprarAhora = () => {
-    if (!agregarAlCarrito()) return;
+  const comprarAhora = async () => {
+    if (verificando || !(await agregarAlCarrito())) return;
     if (cliente) {
       navigate('/checkout');
     } else {
@@ -140,20 +167,28 @@ function FichaProducto({ detalle }) {
       <article className={`${styles.pdp} band`} aria-labelledby="pdp-nombre">
         <section className={styles.gallery} aria-label="Fotos del producto">
           <ImagePlaceholder
-            texto={`Foto ${vista.toLowerCase()} · ${producto.nombre}`}
+            texto={`Foto ${actual.vista.toLowerCase()} · ${producto.nombre}`}
             className={styles.principal}
-            imagenUrl={vista === 'Frente' ? producto.imagenUrl : null}
+            imagenUrl={actual.url}
           />
-          <ul className={styles.thumbs}>
-            {VISTAS.map((v) => (
-              <li key={v}>
-                <button type="button" className={styles.thumb} aria-pressed={vista === v} onClick={() => setVista(v)}>
-                  <span aria-hidden="true">{v}</span>
-                  <span className="sr-only">Ver foto: {v.toLowerCase()}</span>
-                </button>
-              </li>
-            ))}
-          </ul>
+          {imagenes.length > 1 && (
+            <ul className={styles.thumbs}>
+              {imagenes.map((img) => (
+                <li key={img.vista}>
+                  <button
+                    type="button"
+                    className={styles.thumb}
+                    aria-pressed={actual.vista === img.vista}
+                    onClick={() => setVista(img.vista)}
+                  >
+                    {img.url && <img src={img.url} alt="" loading="lazy" />}
+                    <span aria-hidden="true">{img.vista}</span>
+                    <span className="sr-only">Ver foto: {img.vista.toLowerCase()}</span>
+                  </button>
+                </li>
+              ))}
+            </ul>
+          )}
         </section>
 
         <section className={styles.info} aria-label="Detalle del producto">
@@ -211,12 +246,14 @@ function FichaProducto({ detalle }) {
               </p>
             </fieldset>
             <p className={styles.buyBtns}>
-              <button type="submit" className="btn block" disabled={tallesDisponibles.length === 0}>Agregar al carrito</button>
+              <button type="submit" className="btn block" disabled={tallesDisponibles.length === 0} aria-busy={verificando}>
+                {verificando ? 'Verificando stock…' : 'Agregar al carrito'}
+              </button>
               <button type="button" className="btn ghost block" onClick={comprarAhora} disabled={tallesDisponibles.length === 0}>
                 Comprar ahora
               </button>
             </p>
-            <p className="note">Pagás con Mercado Pago, débito o transferencia. No aceptamos tarjetas de crédito.</p>
+            <p className="note">Pagás con Mercado Pago, tarjeta de débito o transferencia. No aceptamos tarjetas de crédito.</p>
           </form>
 
           <p className={styles.desc}>{descripcion || 'Este producto todavía no tiene descripción.'}</p>

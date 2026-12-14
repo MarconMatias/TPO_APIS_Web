@@ -1,8 +1,6 @@
-import { createBrowserRouter } from 'react-router-dom';
+import { Navigate, createBrowserRouter } from 'react-router-dom';
 import { App } from './App';
 import { About } from './pages/About';
-import { Admin2fa } from './pages/admin/Admin2fa';
-import { AdminLogin } from './pages/admin/AdminLogin';
 import { AdminPanel } from './pages/admin/AdminPanel';
 import { Auth } from './pages/Auth';
 import { Cart } from './pages/Cart';
@@ -11,6 +9,7 @@ import { Checkout } from './pages/Checkout';
 import { Confirmation } from './pages/Confirmation';
 import { Home } from './pages/Home';
 import { NotFound } from './pages/NotFound';
+import { Pago } from './pages/Pago';
 import { ProductDetail } from './pages/ProductDetail';
 import { Terms } from './pages/Terms';
 import { AdminProtectedRoute } from './routes/AdminProtectedRoute';
@@ -27,14 +26,15 @@ export const router = createBrowserRouter([
       { path: 'entrega-inmediata', element: <Catalog soloStock /> },
       { path: 'producto/:id', element: <ProductDetail /> },
       { path: 'carrito', element: <Cart /> },
+      // Login único: clientes y administradores ingresan por acá (los admins con un paso extra de 2FA).
       { path: 'cuenta', element: <Auth /> },
-      // Sin checkout invitado: comprar exige sesión de cliente.
+      // Sin checkout invitado: comprar exige sesión. Paso 2 (envío y medio) → paso 3 (pago según el medio).
       { path: 'checkout', element: <RequireAuth><Checkout /></RequireAuth> },
+      { path: 'checkout/pago', element: <RequireAuth><Pago /></RequireAuth> },
       { path: 'confirmacion', element: <Confirmation /> },
-      // Administración: contraseña → 2FA → panel protegido por JWT de rol ADMIN.
-      { path: 'admin', element: <AdminLogin /> },
-      { path: 'admin/2fa', element: <Admin2fa /> },
-      { path: 'admin/panel', element: <AdminProtectedRoute><AdminPanel /></AdminProtectedRoute> },
+      // Panel: solo cuentas con permisos de administrador.
+      { path: 'admin', element: <AdminProtectedRoute><AdminPanel /></AdminProtectedRoute> },
+      { path: 'admin/panel', element: <Navigate to="/admin" replace /> },
       { path: 'nosotros', element: <About /> },
       { path: 'terminos', element: <Terms /> },
       { path: '*', element: <NotFound /> },

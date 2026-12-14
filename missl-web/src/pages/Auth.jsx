@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { MisCompras } from '../components/cuenta/MisCompras';
 import { Field } from '../components/ui/Field';
 import { FormAlert } from '../components/ui/FormAlert';
 import { API_BASE_URL, ERROR_CONEXION, ERROR_INESPERADO } from '../config';
@@ -8,7 +9,6 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { useAuthStore } from '../store/authStore';
 import { useCartStore } from '../store/cartStore';
 import { useToastStore } from '../store/toastStore';
-import { formatPrecio } from '../util/precio';
 import * as v from '../util/validacion';
 import styles from './Auth.module.scss';
 
@@ -41,10 +41,14 @@ function Acceso() {
   const [intentoEnvio, setIntentoEnvio] = useState(false);
   const [enviando, setEnviando] = useState(false);
   const [errorGeneral, setErrorGeneral] = useState(null);
+  // challengeId del paso 2 cuando la cuenta es de administrador (no se persiste: vence a los 5 minutos).
+  const [desafio, setDesafio] = useState(null);
 
-  // Mismas reglas que las anotaciones de ClienteRegistroRequest en missl-api (el backend vuelve a validar).
+  // Mismas reglas que las anotaciones de RegistroRequest en missl-api (el backend vuelve a validar).
   const errores = v.limpiarErrores({
-    nombre: esRegistro ? v.largoMinimo(nombre, 3, 'Ingresá tu nombre y apellido.') : null,
+    nombre: esRegistro
+      ? (v.nombrePersona(nombre) ?? v.largoMinimo(nombre, 3, 'Ingresá tu nombre y apellido.'))
+      : null,
     email: v.email(email),
     password: esRegistro ? v.password(password) : v.requerido(password, 'Ingresá tu contraseña.'),
     confirmar: !esRegistro
@@ -91,13 +95,18 @@ function Acceso() {
       const datos = await res.json().catch(() => null);
       if (!res.ok) throw new Error(datos?.mensajes?.join(' ') || ERROR_INESPERADO);
 
-      // La respuesta trae el JWT y los datos de la cuenta.
-      const { token, ...cliente } = datos;
-      iniciarSesion(token, cliente);
+      // Cuenta de administrador: falta el código de la app autenticadora (POST /auth/2fa).
+      if (datos.requiere2fa) {
+        setDesafio(datos.challengeId);
+        return;
+      }
+
+      // Cuenta común: la respuesta trae el JWT y los datos de la cuenta.
+      iniciarSesion(datos.token, datos.usuario);
       mostrarAviso(
         esRegistro
           ? `Cuenta creada · ${DESCUENTO_REGISTRO_PCT}% de descuento en tu primera compra`
-          : `Hola de nuevo, ${cliente.nombre.split(' ')[0]}`,
+          : `Hola de nuevo, ${datos.usuario.nombre.split(' ')[0]}`,
       );
       navigate(destino);
     } catch (err) {
@@ -106,6 +115,21 @@ function Acceso() {
       setEnviando(false);
     }
   };
+
+  if (desafio) {
+    return (
+      <SegundoFactor
+        challengeId={desafio}
+        // Sin ?volver=, el administrador entra directo al panel.
+        destino={volver ? destino : '/admin'}
+        onVolver={() => {
+          setDesafio(null);
+          setPassword('');
+          setIntentoEnvio(false);
+        }}
+      />
+    );
+  }
 
   return (
     <section className={`${styles.auth} band`} aria-labelledby="auth-titulo">
@@ -145,7 +169,8 @@ function Acceso() {
               id="auth-nombre"
               name="nombre"
               value={nombre}
-              onChange={(e) => setNombre(e.target.value)}
+              // Solo letras, espacios, apóstrofo y guion: el resto se descarta al tipear o pegar.
+              onChange={(e) => setNombre(v.filtrar.nombre(e.target.value))}
               aria-invalid={visibles.nombre ? true : undefined}
               aria-describedby="auth-nombre-msg"
               autoComplete="name"
@@ -159,7 +184,7 @@ function Acceso() {
             id="auth-email"
             name="email"
             value={email}
-            onChange={(e) => setEmail(e.target.value)}
+            onChange={(e) => setEmail(v.filtrar.email(e.target.value))}
             aria-invalid={visibles.email ? true : undefined}
             aria-describedby="auth-email-msg"
             type="email"
@@ -220,6 +245,103 @@ function Acceso() {
   );
 }
 
+/** Paso 2 del login, solo para cuentas de administrador: código TOTP de 6 dígitos (POST /auth/2fa). */
+function SegundoFactor({ challengeId, destino, onVolver }) {
+  useDocumentTitle('Verificación en dos pasos');
+  const navigate = useNavigate();
+  const iniciarSesion = useAuthStore((s) => s.iniciarSesion);
+  const mostrarAviso = useToastStore((s) => s.mostrar);
+
+  const [codigo, setCodigo] = useState('');
+  const [intentoEnvio, setIntentoEnvio] = useState(false);
+  const [enviando, setEnviando] = useState(false);
+  const [errorGeneral, setErrorGeneral] = useState(null);
+  // El backend admite 5 códigos por desafío y 5 minutos: si se agota o vence, hay que volver a la contraseña.
+  const [desafioConsumido, setDesafioConsumido] = useState(false);
+
+  const errores = /^\d{6}$/.test(codigo) ? {} : { codigo: 'El código tiene exactamente 6 dígitos.' };
+  const visibles = intentoEnvio ? errores : {};
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (enviando || desafioConsumido) return;
+    setIntentoEnvio(true);
+    if (errores.codigo) {
+      document.getElementById('auth-codigo')?.focus();
+      return;
+    }
+
+    setEnviando(true);
+    setErrorGeneral(null);
+    try {
+      const res = await fetch(`${API_BASE_URL}/auth/2fa`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ challengeId, codigo }),
+      });
+      const datos = await res.json().catch(() => null);
+      if (!res.ok) {
+        const mensaje = datos?.mensajes?.join(' ') || ERROR_INESPERADO;
+        if (/iniciar sesion/i.test(mensaje)) setDesafioConsumido(true);
+        throw new Error(mensaje);
+      }
+
+      iniciarSesion(datos.token, datos.usuario);
+      mostrarAviso(`Hola de nuevo, ${datos.usuario.nombre.split(' ')[0]} · sesión de administrador`);
+      navigate(destino, { replace: true });
+    } catch (err) {
+      setErrorGeneral(err instanceof TypeError ? ERROR_CONEXION : err.message);
+    } finally {
+      setEnviando(false);
+    }
+  };
+
+  return (
+    <section className={`${styles.auth} band`} aria-labelledby="auth-2fa-titulo">
+      <hgroup>
+        <p className="eyebrow">Cuenta MISSL · Administrador</p>
+        <h1 id="auth-2fa-titulo">Verificación en dos pasos</h1>
+      </hgroup>
+      <p className={styles.perk}>
+        Tu cuenta tiene permisos de administrador. Abrí tu app autenticadora (Google Authenticator, Authy…) e ingresá
+        el código de MISSL. Tenés 5 intentos y 5 minutos.
+      </p>
+
+      <form onSubmit={handleSubmit} noValidate aria-busy={enviando}>
+        <Field id="auth-codigo" label="Código de 6 dígitos" error={visibles.codigo}>
+          <input
+            id="auth-codigo"
+            name="codigo"
+            value={codigo}
+            // Solo dígitos: cualquier otro carácter se descarta al tipear o pegar.
+            onChange={(e) => setCodigo(e.target.value.replace(/\D/g, '').slice(0, 6))}
+            aria-invalid={visibles.codigo ? true : undefined}
+            aria-describedby="auth-codigo-msg"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            maxLength={6}
+            className={styles.codigo}
+            disabled={desafioConsumido}
+            autoFocus
+            required
+          />
+        </Field>
+
+        <FormAlert cantidadErrores={Object.keys(visibles).length} errorGeneral={errorGeneral} />
+
+        {!desafioConsumido && (
+          <button type="submit" className="btn block" disabled={enviando} aria-busy={enviando}>
+            {enviando ? 'Verificando…' : 'Verificar e ingresar'}
+          </button>
+        )}
+        <button type="button" className={desafioConsumido ? 'btn block' : 'btn ghost block'} onClick={onVolver}>
+          Volver a ingresar la contraseña
+        </button>
+      </form>
+    </section>
+  );
+}
+
 function MiCuenta({ cliente }) {
   useDocumentTitle('Mi cuenta');
   const navigate = useNavigate();
@@ -267,84 +389,20 @@ function MiCuenta({ cliente }) {
             ? `${DESCUENTO_REGISTRO_PCT}% disponible para tu primera compra`
             : 'Ya usado en tu primera compra'}
         </dd>
+        {cliente.admin && (
+          <>
+            <dt>Permisos</dt>
+            <dd>Administrador</dd>
+          </>
+        )}
       </dl>
       <p className={styles.acciones}>
-        <Link to="/catalogo" className="btn">Seguir comprando</Link>
+        {cliente.admin && <Link to="/admin" className="btn">Ir al panel</Link>}
+        <Link to="/catalogo" className={cliente.admin ? 'btn ghost' : 'btn'}>Seguir comprando</Link>
         <button type="button" className="btn ghost" onClick={cerrarSesion}>Cerrar sesión</button>
       </p>
 
       <MisCompras token={token} />
-    </section>
-  );
-}
-
-/** Historial del cliente: GET /ventas/mias. */
-function MisCompras({ token }) {
-  const [ventas, setVentas] = useState(null);
-  const [error, setError] = useState(false);
-  const [recarga, setRecarga] = useState(0);
-
-  useEffect(() => {
-    fetch(`${API_BASE_URL}/ventas/mias`, { headers: { Authorization: `Bearer ${token}` } })
-      .then((res) => {
-        if (!res.ok) throw new Error('Error HTTP ' + res.status);
-        return res.json();
-      })
-      .then((datos) => setVentas(datos))
-      .catch((err) => {
-        console.error('Fallo al cargar las compras:', err);
-        setError(true);
-      });
-  }, [token, recarga]);
-
-  return (
-    <section className={styles.compras} aria-labelledby="mis-compras-titulo">
-      <h2 id="mis-compras-titulo">Mis compras</h2>
-      {error ? (
-        <p className="form-error" role="alert">
-          No pudimos cargar tus compras.{' '}
-          <button
-            type="button"
-            className="link-btn"
-            onClick={() => {
-              setError(false);
-              setRecarga((n) => n + 1);
-            }}
-          >
-            Reintentar
-          </button>
-        </p>
-      ) : !ventas ? (
-        <p role="status" className="note">Cargando tus compras…</p>
-      ) : ventas.length === 0 ? (
-        <p className="note">Todavía no hiciste ninguna compra.</p>
-      ) : (
-        <figure className="table-scroll">
-          <table className="num">
-            <caption className="sr-only">Historial de compras</caption>
-            <thead>
-              <tr>
-                <th scope="col">Pedido</th>
-                <th scope="col">Fecha</th>
-                <th scope="col">Total</th>
-                <th scope="col">Estado</th>
-              </tr>
-            </thead>
-            <tbody>
-              {ventas.map((venta) => (
-                <tr key={venta.codigo}>
-                  <th scope="row">{venta.codigo}</th>
-                  <td>
-                    <time dateTime={venta.fecha}>{new Date(venta.fecha).toLocaleDateString('es-AR')}</time>
-                  </td>
-                  <td>{formatPrecio(venta.total)}</td>
-                  <td>{venta.estado === 'PENDIENTE' ? 'Pendiente' : 'Entregado'}</td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </figure>
-      )}
     </section>
   );
 }

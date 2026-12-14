@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { API_BASE_URL, ERROR_CONEXION, ERROR_INESPERADO } from '../../config';
 import { CATEGORIAS, LISTA_CATEGORIAS } from '../../constants/negocio';
-import { useAdminAuthStore } from '../../store/adminAuthStore';
+import { useAuthStore } from '../../store/authStore';
 import { useToastStore } from '../../store/toastStore';
 import * as v from '../../util/validacion';
 import { Field } from '../ui/Field';
@@ -17,8 +17,8 @@ const MAX_DESCRIPCION = 2000;
  * Las validaciones replican las del backend; si igual falla, se muestra el mensaje que devuelve la API.
  */
 export function ProductoDialog({ producto, existentes, onCerrar, onGuardado }) {
-  const token = useAdminAuthStore((s) => s.token);
-  const salir = useAdminAuthStore((s) => s.salir);
+  const token = useAuthStore((s) => s.token);
+  const salir = useAuthStore((s) => s.salir);
   const mostrarAviso = useToastStore((s) => s.mostrar);
   const esNuevo = producto === null;
 
@@ -44,11 +44,16 @@ export function ProductoDialog({ producto, existentes, onCerrar, onGuardado }) {
   const errores = v.limpiarErrores({
     nombre:
       v.largoMinimo(nombre, 2, 'Ingresá el nombre del producto (mínimo 2 caracteres).') ??
+      v.caracteresPermitidos('producto', nombre, `Nombre inválido. ${v.MSJ_CARACTERES.producto}`) ??
       (duplicado ? 'Ya existe un producto con ese nombre y esa marca.' : null),
-    marca: v.requerido(marca, 'Ingresá la marca.'),
+    marca:
+      v.requerido(marca, 'Ingresá la marca.') ??
+      v.caracteresPermitidos('producto', marca, `Marca inválida. ${v.MSJ_CARACTERES.producto}`),
     precio: v.enteroEnRango(precio, 1, 50_000_000, 'el precio'),
     descripcion:
-      descripcion.length > MAX_DESCRIPCION ? `La descripción no puede superar los ${MAX_DESCRIPCION} caracteres.` : null,
+      descripcion.length > MAX_DESCRIPCION
+        ? `La descripción no puede superar los ${MAX_DESCRIPCION} caracteres.`
+        : v.caracteresPermitidos('texto', descripcion, `Descripción inválida. ${v.MSJ_CARACTERES.texto}`),
   });
   // Los errores se muestran recién después del primer intento de envío.
   const visibles = intentoEnvio ? errores : {};
@@ -112,7 +117,7 @@ export function ProductoDialog({ producto, existentes, onCerrar, onGuardado }) {
               id="producto-nombre"
               name="nombre"
               value={nombre}
-              onChange={(e) => setNombre(e.target.value)}
+              onChange={(e) => setNombre(v.filtrar.producto(e.target.value))}
               aria-invalid={visibles.nombre ? true : undefined}
               aria-describedby="producto-nombre-msg"
               required
@@ -123,7 +128,7 @@ export function ProductoDialog({ producto, existentes, onCerrar, onGuardado }) {
               id="producto-marca"
               name="marca"
               value={marca}
-              onChange={(e) => setMarca(e.target.value)}
+              onChange={(e) => setMarca(v.filtrar.producto(e.target.value))}
               aria-invalid={visibles.marca ? true : undefined}
               aria-describedby="producto-marca-msg"
               required
@@ -151,13 +156,13 @@ export function ProductoDialog({ producto, existentes, onCerrar, onGuardado }) {
               id="producto-precio"
               name="precio"
               value={precio}
-              onChange={(e) => setPrecio(e.target.value)}
+              // Solo dígitos (un input type=number deja tipear e, +, - y punto).
+              onChange={(e) => setPrecio(v.soloDigitos(e.target.value, 8))}
               aria-invalid={visibles.precio ? true : undefined}
               aria-describedby="producto-precio-msg"
-              type="number"
-              min={1}
-              step={100}
               inputMode="numeric"
+              pattern="[0-9]*"
+              maxLength={8}
               required
             />
           </Field>
@@ -183,7 +188,7 @@ export function ProductoDialog({ producto, existentes, onCerrar, onGuardado }) {
               id="producto-descripcion"
               name="descripcion"
               value={descripcion}
-              onChange={(e) => setDescripcion(e.target.value)}
+              onChange={(e) => setDescripcion(v.filtrar.texto(e.target.value))}
               aria-invalid={visibles.descripcion ? true : undefined}
               aria-describedby="producto-descripcion-msg"
               rows={3}

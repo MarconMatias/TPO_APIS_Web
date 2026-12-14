@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { API_BASE_URL, ERROR_CONEXION, ERROR_INESPERADO } from '../../config';
-import { useAdminAuthStore } from '../../store/adminAuthStore';
+import { useAuthStore } from '../../store/authStore';
 import { useToastStore } from '../../store/toastStore';
 import * as v from '../../util/validacion';
 import { Field } from '../ui/Field';
@@ -14,8 +14,8 @@ const MAX_HORAS = 720;
 
 /** Tendencia y descuento por tiempo limitado: PATCH /admin/productos/{id}/promocion. */
 export function PromocionDialog({ promocion, onCerrar, onGuardado }) {
-  const token = useAdminAuthStore((s) => s.token);
-  const salir = useAdminAuthStore((s) => s.salir);
+  const token = useAuthStore((s) => s.token);
+  const salir = useAuthStore((s) => s.salir);
   const mostrarAviso = useToastStore((s) => s.mostrar);
   const promoVigente = promocion.restanteMs !== null;
 
@@ -92,13 +92,12 @@ export function PromocionDialog({ promocion, onCerrar, onGuardado }) {
                 id="promo-descuentoPct"
                 name="descuentoPct"
                 value={descuentoPct}
-                onChange={(e) => setDescuentoPct(e.target.value)}
+                onChange={(e) => setDescuentoPct(v.soloDigitos(e.target.value, 2))}
                 aria-invalid={visibles.descuentoPct ? true : undefined}
                 aria-describedby="promo-descuentoPct-msg"
-                type="number"
-                min={0}
-                max={MAX_DESCUENTO}
                 inputMode="numeric"
+                pattern="[0-9]*"
+                maxLength={2}
               />
             </Field>
             <Field id="promo-horas" label="Duración (horas)" error={visibles.horas} ayuda="Desde ahora">
@@ -106,13 +105,12 @@ export function PromocionDialog({ promocion, onCerrar, onGuardado }) {
                 id="promo-horas"
                 name="horas"
                 value={horas}
-                onChange={(e) => setHoras(e.target.value)}
+                onChange={(e) => setHoras(v.soloDigitos(e.target.value, String(MAX_HORAS).length))}
                 aria-invalid={visibles.horas ? true : undefined}
                 aria-describedby="promo-horas-msg"
-                type="number"
-                min={1}
-                max={MAX_HORAS}
                 inputMode="numeric"
+                pattern="[0-9]*"
+                maxLength={String(MAX_HORAS).length}
               />
             </Field>
           </fieldset>

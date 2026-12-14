@@ -20,17 +20,22 @@ export function Confirmation() {
   }
 
   const { confirmacion: c, lineas, domicilio } = pedido;
+  const esTransferencia = c.medioPago === 'TRANSFERENCIA';
 
   return (
     <section className={`${styles.confirm} band`} aria-labelledby="h-confirmacion">
       <hgroup>
         <p className={`eyebrow ${styles.ok}`}>
-          <span aria-hidden="true">✓ </span>Pago acreditado
+          <span aria-hidden="true">✓ </span>
+          {esTransferencia ? 'Comprobante recibido' : c.medioPago === 'DEBITO' ? 'Pago aprobado' : 'Pago acreditado'}
         </p>
         <h1 id="h-confirmacion">Gracias por tu compra.</h1>
       </hgroup>
       <p>
-        Te enviamos el comprobante a {c.emailCliente} y avisamos al equipo de ventas ({c.emailAdminNotificado}). Las
+        {esTransferencia
+          ? 'Recibimos tu comprobante: verificamos la acreditación de la transferencia en hasta 24 h hábiles. '
+          : ''}
+        Te enviamos el detalle a {c.emailCliente} y avisamos al equipo de ventas ({c.emailAdminNotificado}). Las
         compras confirmadas no admiten cancelación.
       </p>
 
@@ -60,7 +65,11 @@ export function Confirmation() {
         <dt>Total</dt>
         <dd>{formatPrecio(c.total)}</dd>
         <dt>Medio de pago</dt>
-        <dd>{MEDIOS_PAGO[c.medioPago]?.label ?? c.medioPago}</dd>
+        <dd>
+          {MEDIOS_PAGO[c.medioPago]?.label ?? c.medioPago}
+          {c.tarjetaUltimos4 && ` terminada en ${c.tarjetaUltimos4}`}
+          {c.comprobanteRecibido && ' · comprobante adjunto'}
+        </dd>
         <dt>Envío a</dt>
         <dd>{domicilio}</dd>
         <dt>Entrega estimada</dt>

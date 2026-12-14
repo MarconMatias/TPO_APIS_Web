@@ -1,48 +1,50 @@
 import { useEffect, useState } from 'react';
 import { Link, useNavigate } from 'react-router-dom';
+import { PasosCompra } from '../components/cart/PasosCompra';
 import { ResumenPedido } from '../components/cart/ResumenPedido';
 import { Cargando, ErrorDeCarga } from '../components/ui/Carga';
 import { EmptyState } from '../components/ui/EmptyState';
 import { Field } from '../components/ui/Field';
 import { FormAlert } from '../components/ui/FormAlert';
 import { PageHeader } from '../components/ui/PageHeader';
-import { API_BASE_URL, ERROR_CONEXION, ERROR_INESPERADO } from '../config';
+import { API_BASE_URL, ERROR_CONEXION } from '../config';
 import { MEDIOS_PAGO } from '../constants/negocio';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import { describirCambios, useStockCarrito } from '../hooks/useStockCarrito';
 import { useAuthStore } from '../store/authStore';
 import { useCartStore } from '../store/cartStore';
-import { useOrderStore } from '../store/orderStore';
-import { useToastStore } from '../store/toastStore';
-import { armarLineas, calcularTotales, formatPrecio } from '../util/precio';
+import { useCheckoutStore } from '../store/checkoutStore';
+import { armarLineas, calcularTotales } from '../util/precio';
 import * as v from '../util/validacion';
 import styles from './Checkout.module.scss';
 
 const LISTA_MEDIOS = Object.keys(MEDIOS_PAGO);
 
-/** Paso 2 de la compra → POST /ventas con el JWT del cliente. Ruta protegida por RequireAuth. */
+/**
+ * Paso 2 de la compra: datos de envío y elección del medio de pago. Ruta protegida por RequireAuth.
+ * Al continuar se vuelve a validar el stock contra la base y se pasa a /checkout/pago, que pide
+ * lo propio de cada medio (tarjeta, comprobante de transferencia…).
+ */
 export function Checkout() {
-  useDocumentTitle('Envío y pago');
+  useDocumentTitle('Envío');
   const navigate = useNavigate();
   const items = useCartStore((s) => s.items);
   const conservarSolo = useCartStore((s) => s.conservarSolo);
-  const vaciarCarrito = useCartStore((s) => s.vaciar);
-  const token = useAuthStore((s) => s.token);
   const cliente = useAuthStore((s) => s.cliente);
-  const actualizarCliente = useAuthStore((s) => s.actualizarCliente);
-  const salir = useAuthStore((s) => s.salir);
-  const guardarPedido = useOrderStore((s) => s.guardarPedido);
-  const mostrarAviso = useToastStore((s) => s.mostrar);
+  const envioGuardado = useCheckoutStore((s) => s.envio);
+  const guardarEnvio = useCheckoutStore((s) => s.guardarEnvio);
 
   // Catálogo vigente para mostrar precios y promociones actualizados.
   const [productos, setProductos] = useState(null);
   const [errorCarga, setErrorCarga] = useState(false);
   const [recarga, setRecarga] = useState(0);
+  const { verificar } = useStockCarrito(productos);
 
-  // Campos del formulario.
-  const [direccion, setDireccion] = useState('');
-  const [localidad, setLocalidad] = useState('');
-  const [telefono, setTelefono] = useState('');
-  const [pago, setPago] = useState('MERCADOPAGO');
+  // Campos del formulario (si vuelve desde el paso de pago, se completan con lo que ya había cargado).
+  const [direccion, setDireccion] = useState(envioGuardado?.direccion ?? '');
+  const [localidad, setLocalidad] = useState(envioGuardado?.localidad ?? '');
+  const [telefono, setTelefono] = useState(envioGuardado?.telefono ?? '');
+  const [pago, setPago] = useState(envioGuardado?.medioPago ?? 'MERCADOPAGO');
 
   // Estado del envío.
   const [intentoEnvio, setIntentoEnvio] = useState(false);
@@ -69,8 +71,12 @@ export function Checkout() {
   const totales = calcularTotales(lineas, cliente);
 
   const errores = v.limpiarErrores({
-    direccion: v.largoMinimo(direccion, 5, 'Ingresá la dirección de entrega (calle, número y piso).'),
-    localidad: v.requerido(localidad, 'Ingresá la localidad y la provincia.'),
+    direccion:
+      v.largoMinimo(direccion, 5, 'Ingresá la dirección de entrega (calle, número y piso).') ??
+      v.caracteresPermitidos('direccion', direccion, `Dirección inválida. ${v.MSJ_CARACTERES.direccion}`),
+    localidad:
+      v.requerido(localidad, 'Ingresá la localidad y la provincia.') ??
+      v.caracteresPermitidos('localidad', localidad, `Localidad inválida. ${v.MSJ_CARACTERES.localidad}`),
     telefono: v.telefono(telefono),
   });
   // Los errores se muestran recién después del primer intento de envío.
@@ -95,44 +101,18 @@ export function Checkout() {
 
     setEnviando(true);
     setErrorGeneral(null);
-    const domicilio = `${direccion.trim()}, ${localidad.trim()}`;
     try {
-      // POST /ventas: el backend calcula precios, descuento y total. El cliente sale del JWT.
-      const res = await fetch(`${API_BASE_URL}/ventas`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-        body: JSON.stringify({
-          items: lineas.map((l) => ({ productoId: l.productoId, talle: l.talle, cantidad: l.cantidad })),
-          medioPago: pago,
-          domicilio,
-          telefono: telefono.trim(),
-        }),
-      });
-      const datos = await res.json().catch(() => null);
-
-      if (res.status === 401) {
-        salir();
-        mostrarAviso('Tu sesión expiró. Volvé a ingresar para continuar.');
+      // Antes de pedir los datos de pago se confirma que todo el carrito sigue teniendo stock.
+      const cambios = await verificar();
+      if (cambios.length > 0) {
+        setErrorGeneral(`${describirCambios(cambios, productos)} Revisá el resumen antes de continuar.`);
         return;
       }
-      if (!res.ok) throw new Error(datos?.mensajes?.join(' ') || ERROR_INESPERADO);
-
-      // La confirmación no devuelve los ítems: se guardan tal como se vieron en el checkout.
-      guardarPedido({
-        confirmacion: datos,
-        lineas: lineas.map((l) => ({ nombre: l.producto.nombre, talle: l.talle, cantidad: l.cantidad })),
-        domicilio,
-      });
-      vaciarCarrito();
-      navigate('/confirmacion');
-
-      // El backend marcó el descuento de bienvenida como usado: se actualiza la cuenta en segundo plano.
-      fetch(`${API_BASE_URL}/auth/me`, { headers: { Authorization: `Bearer ${token}` } })
-        .then((r) => (r.ok ? r.json() : null))
-        .then((perfil) => perfil && actualizarCliente(perfil))
-        .catch(() => {});
+      guardarEnvio({ direccion: direccion.trim(), localidad: localidad.trim(), telefono, medioPago: pago });
+      navigate('/checkout/pago');
     } catch (err) {
-      setErrorGeneral(err instanceof TypeError ? ERROR_CONEXION : err.message);
+      console.error('Fallo al validar el stock:', err);
+      setErrorGeneral(ERROR_CONEXION);
     } finally {
       setEnviando(false);
     }
@@ -140,12 +120,8 @@ export function Checkout() {
 
   return (
     <>
-      <PageHeader id="h-checkout" eyebrow="MISSL · Tu compra" titulo="Envío y pago">
-        <ol className={styles.steps} aria-label="Pasos de la compra">
-          <li><Link to="/carrito">Carrito</Link></li>
-          <li aria-current="step">Envío y pago</li>
-          <li>Confirmación</li>
-        </ol>
+      <PageHeader id="h-checkout" eyebrow="MISSL · Tu compra" titulo="Envío">
+        <PasosCompra actual="envio" />
       </PageHeader>
 
       {errorCarga ? (
@@ -167,7 +143,7 @@ export function Checkout() {
                   id="checkout-direccion"
                   name="direccion"
                   value={direccion}
-                  onChange={(e) => setDireccion(e.target.value)}
+                  onChange={(e) => setDireccion(v.filtrar.direccion(e.target.value))}
                   aria-invalid={visibles.direccion ? true : undefined}
                   aria-describedby="checkout-direccion-msg"
                   autoComplete="street-address"
@@ -180,7 +156,7 @@ export function Checkout() {
                   id="checkout-localidad"
                   name="localidad"
                   value={localidad}
-                  onChange={(e) => setLocalidad(e.target.value)}
+                  onChange={(e) => setLocalidad(v.filtrar.localidad(e.target.value))}
                   aria-invalid={visibles.localidad ? true : undefined}
                   aria-describedby="checkout-localidad-msg"
                   autoComplete="address-level2"
@@ -192,19 +168,22 @@ export function Checkout() {
                 id="checkout-telefono"
                 label="Teléfono"
                 error={visibles.telefono}
-                ayuda="Te escribimos por WhatsApp para coordinar la entrega."
+                ayuda="Solo números, con código de área (ej.: 1155551234). Te escribimos por WhatsApp para coordinar la entrega."
               >
                 <input
                   id="checkout-telefono"
                   name="telefono"
                   value={telefono}
-                  onChange={(e) => setTelefono(e.target.value)}
+                  // Solo dígitos: letras, espacios y símbolos se descartan al tipear o pegar.
+                  onChange={(e) => setTelefono(v.soloDigitos(e.target.value, v.MAX_DIGITOS_TELEFONO))}
                   aria-invalid={visibles.telefono ? true : undefined}
                   aria-describedby="checkout-telefono-msg"
                   type="tel"
-                  autoComplete="tel"
-                  inputMode="tel"
-                  placeholder="11 5555-1234"
+                  autoComplete="tel-national"
+                  inputMode="numeric"
+                  pattern="[0-9]*"
+                  maxLength={v.MAX_DIGITOS_TELEFONO}
+                  placeholder="1155551234"
                   required
                 />
               </Field>
@@ -227,15 +206,8 @@ export function Checkout() {
             <FormAlert cantidadErrores={Object.keys(visibles).length} errorGeneral={errorGeneral} />
 
             <button type="submit" className="btn block" disabled={enviando} aria-busy={enviando}>
-              {enviando ? 'Procesando pago…' : `Confirmar pago · ${formatPrecio(totales.total)}`}
+              {enviando ? 'Verificando stock…' : `Continuar con ${MEDIOS_PAGO[pago].label}`}
             </button>
-            <p className="note">
-              El importe final lo confirma el sistema al procesar el pago. Al confirmar aceptás los{' '}
-              <Link to="/terminos" target="_blank">
-                términos y condiciones<span className="sr-only"> (abre en otra pestaña)</span>
-              </Link>
-              .
-            </p>
           </form>
 
           <ResumenPedido lineas={lineas} totales={totales} cliente={cliente} conItems />

@@ -7,6 +7,8 @@ import { ImagePlaceholder } from '../components/ui/ImagePlaceholder';
 import { PageHeader } from '../components/ui/PageHeader';
 import { API_BASE_URL } from '../config';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import { useStockCarrito } from '../hooks/useStockCarrito';
+import { maximoPermitido } from '../util/stock';
 import { useAuthStore } from '../store/authStore';
 import { useCartStore } from '../store/cartStore';
 import { useToastStore } from '../store/toastStore';
@@ -43,10 +45,17 @@ export function Cart() {
       });
   }, [conservarSolo, recarga]);
 
+  // Validación continua contra el stock de la base: ajusta cantidades y limita los botones "+".
+  const { stock, error: errorStock } = useStockCarrito(productos);
+
   const lineas = armarLineas(items, productos ?? []);
   const totales = calcularTotales(lineas, cliente);
 
   const iniciarCompra = () => {
+    if (!stock) {
+      mostrarAviso('Estamos verificando el stock, probá de nuevo en un instante');
+      return;
+    }
     if (!cliente) {
       mostrarAviso('Necesitás una cuenta antes de iniciar la compra');
       navigate('/cuenta?volver=/checkout');
@@ -83,14 +92,19 @@ export function Cart() {
           <ul>
             {lineas.map((linea) => (
               <li key={`${linea.productoId}-${linea.talle}`}>
-                <LineaItem linea={linea} />
+                <LineaItem linea={linea} maximo={stock ? maximoPermitido(stock, linea.productoId, linea.talle) : null} />
               </li>
             ))}
           </ul>
+          {errorStock && (
+            <p className="form-error" role="alert">
+              No pudimos verificar el stock en este momento. Lo volvemos a validar antes de pagar.
+            </p>
+          )}
         </section>
 
         <ResumenPedido lineas={lineas} totales={totales} cliente={cliente}>
-          <button type="button" className="btn block" onClick={iniciarCompra}>
+          <button type="button" className="btn block" onClick={iniciarCompra} aria-disabled={!stock}>
             {cliente ? 'Continuar al pago' : 'Iniciar compra'}
           </button>
         </ResumenPedido>
@@ -106,13 +120,24 @@ export function Cart() {
   );
 }
 
-function LineaItem({ linea }) {
+/** `maximo`: unidades permitidas según el stock vigente (null mientras se consulta). */
+function LineaItem({ linea, maximo }) {
   const incrementar = useCartStore((s) => s.incrementar);
   const decrementar = useCartStore((s) => s.decrementar);
   const quitar = useCartStore((s) => s.quitar);
   const mostrarAviso = useToastStore((s) => s.mostrar);
   const { producto, cantidad, talle, index } = linea;
   const enMinimo = cantidad <= 1;
+  const enMaximo = maximo === null || cantidad >= maximo;
+
+  const sumar = () => {
+    if (maximo === null) return;
+    if (!incrementar(index, maximo)) {
+      mostrarAviso(
+        `No hay más stock de ${producto.nombre} talle ${talle}: ${maximo === 1 ? 'queda 1 unidad' : `quedan ${maximo} unidades`}.`,
+      );
+    }
+  };
 
   return (
     <article className={styles.line}>
@@ -125,6 +150,11 @@ function LineaItem({ linea }) {
         <p className={styles.sub}>
           Talle {talle} · {entregaCorta(producto)}
         </p>
+        {maximo !== null && cantidad >= maximo && (
+          <p className={styles.sub} role="status">
+            {`Máximo disponible: ${maximo}`}
+          </p>
+        )}
       </hgroup>
 
       <p className={styles.qty} role="group" aria-label={`Cantidad de ${producto.nombre}`}>
@@ -138,7 +168,7 @@ function LineaItem({ linea }) {
           −
         </button>
         <output className="num" aria-live="polite">{cantidad}</output>
-        <button type="button" aria-label={`Sumar una unidad de ${producto.nombre}`} onClick={() => incrementar(index)}>
+        <button type="button" aria-label={`Sumar una unidad de ${producto.nombre}`} aria-disabled={enMaximo} onClick={sumar}>
           +
         </button>
       </p>

@@ -59,7 +59,14 @@ export function Home() {
           <Link to="/catalogo" className="btn">Ver catálogo</Link>
           <Link to="/entrega-inmediata" className="btn ghost">Entrega inmediata</Link>
         </p>
-        <ImagePlaceholder texto="Foto editorial de portada" className={styles.foto} decorativa />
+        <ImagePlaceholder
+          texto="Foto editorial de portada"
+          className={styles.foto}
+          imagenUrl="/editorial/portada.jpg"
+          cubrir
+          prioritaria
+          decorativa
+        />
       </header>
 
       {cargando && productos.length === 0 && <Cargando texto="Cargando productos…" />}
@@ -100,7 +107,12 @@ export function Home() {
           {LISTA_CATEGORIAS.map((cat) => (
             <li key={cat}>
               <Link to={`/catalogo/${CATEGORIAS[cat].slug}`}>
-                <ImagePlaceholder texto={CATEGORIAS[cat].label} className={styles.catFoto} decorativa />
+                <ImagePlaceholder
+                  texto={CATEGORIAS[cat].label}
+                  className={styles.catFoto}
+                  imagenUrl={CATEGORIAS[cat].imagen}
+                  decorativa
+                />
                 <h3>
                   {CATEGORIAS[cat].label} <span aria-hidden="true">→</span>
                 </h3>

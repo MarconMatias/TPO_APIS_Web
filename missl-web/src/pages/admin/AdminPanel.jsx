@@ -3,23 +3,37 @@ import { Link, useNavigate } from 'react-router-dom';
 import { EliminarDialog } from '../../components/admin/EliminarDialog';
 import { ProductoDialog } from '../../components/admin/ProductoDialog';
 import { PromocionDialog } from '../../components/admin/PromocionDialog';
+import { VentasAdmin } from '../../components/admin/VentasAdmin';
 import { Cargando, ErrorDeCarga } from '../../components/ui/Carga';
 import { PageHeader } from '../../components/ui/PageHeader';
 import { API_BASE_URL } from '../../config';
 import { CATEGORIAS } from '../../constants/negocio';
 import { useDocumentTitle } from '../../hooks/useDocumentTitle';
-import { useAdminAuthStore } from '../../store/adminAuthStore';
+import { useAuthStore } from '../../store/authStore';
 import { useToastStore } from '../../store/toastStore';
 import { formatPrecio } from '../../util/precio';
+import { filtrar } from '../../util/validacion';
 import styles from './AdminPanel.module.scss';
 
-/** /admin/panel (protegido): ABM de productos, promociones y búsqueda. */
+const SECCIONES = {
+  productos: {
+    titulo: 'Productos',
+    bajada: 'Consultá el detalle, cargá, modificá, promocioná o eliminá los productos publicados en el catálogo.',
+  },
+  ventas: {
+    titulo: 'Ventas',
+    bajada: 'Revisá los comprobantes de transferencia, aprobá o rechazá los pagos y marcá las entregas.',
+  },
+};
+
+/** /admin (solo cuentas admin): ABM de productos y promociones, y gestión de ventas y comprobantes. */
 export function AdminPanel() {
-  useDocumentTitle('Administración de productos');
+  const [seccion, setSeccion] = useState('productos');
+  useDocumentTitle(`Administración de ${SECCIONES[seccion].titulo.toLowerCase()}`);
   const navigate = useNavigate();
-  const token = useAdminAuthStore((s) => s.token);
-  const email = useAdminAuthStore((s) => s.email);
-  const salir = useAdminAuthStore((s) => s.salir);
+  const token = useAuthStore((s) => s.token);
+  const email = useAuthStore((s) => s.cliente?.email);
+  const salir = useAuthStore((s) => s.salir);
   const mostrarAviso = useToastStore((s) => s.mostrar);
 
   // Cada fila: { producto, promocion } (ProductoAdminDTO + su PromocionAdminDTO, dos endpoints del backend).
@@ -79,8 +93,8 @@ export function AdminPanel() {
 
   const cerrarSesion = () => {
     salir();
-    mostrarAviso('Cerraste la sesión de administrador');
-    navigate('/admin');
+    mostrarAviso('Cerraste sesión');
+    navigate('/');
   };
 
   return (
@@ -88,16 +102,25 @@ export function AdminPanel() {
       <PageHeader
         id="h-admin"
         eyebrow="MISSL · Administración"
-        titulo="Productos"
-        bajada="Consultá el detalle, cargá, modificá, promocioná o eliminá los productos publicados en el catálogo."
+        titulo={SECCIONES[seccion].titulo}
+        bajada={SECCIONES[seccion].bajada}
       >
         <p className={styles.sesion}>
           Sesión: <strong>{email}</strong>
           <button type="button" className="link-btn" onClick={cerrarSesion}>Cerrar sesión</button>
         </p>
+        <nav className={styles.tabs} aria-label="Secciones del panel">
+          {Object.entries(SECCIONES).map(([clave, { titulo }]) => (
+            <button key={clave} type="button" aria-pressed={seccion === clave} onClick={() => setSeccion(clave)}>
+              {titulo}
+            </button>
+          ))}
+        </nav>
       </PageHeader>
 
-      {error ? (
+      {seccion === 'ventas' ? (
+        <VentasAdmin />
+      ) : error ? (
         <ErrorDeCarga onReintentar={recargar} titulo="No pudimos cargar los productos" />
       ) : !filas ? (
         <Cargando texto="Cargando productos…" />
@@ -112,7 +135,8 @@ export function AdminPanel() {
                 className="select"
                 placeholder="Buscar por nombre, marca o código"
                 value={busqueda}
-                onChange={(e) => setBusqueda(e.target.value)}
+                onChange={(e) => setBusqueda(filtrar.busqueda(e.target.value))}
+                maxLength={80}
               />
             </form>
             <output className="num" aria-live="polite">

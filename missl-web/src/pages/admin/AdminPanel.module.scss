@@ -75,3 +75,46 @@
   color: var(--soft);
   padding-block: 32px;
 }
+
+.acciones button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+/* Pestañas Productos / Ventas. */
+.tabs {
+  margin-top: 22px;
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+
+  button {
+    border: 1px solid var(--line-strong);
+    background: var(--bg);
+    padding: 9px 16px;
+    font-size: 12px;
+    letter-spacing: 0.1em;
+    text-transform: uppercase;
+    font-weight: 600;
+  }
+
+  button[aria-pressed='true'] {
+    background: var(--fg);
+    border-color: var(--fg);
+    color: var(--bg);
+  }
+}
+
+.filtro {
+  flex: 0 1 300px;
+
+  select {
+    padding: 11px 14px;
+    font-size: 14px;
+  }
+}
+
+.rechazado {
+  color: var(--danger);
+  font-weight: 600;
+}

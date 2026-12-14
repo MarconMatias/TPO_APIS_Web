@@ -1,6 +1,6 @@
 import { Link, NavLink } from 'react-router-dom';
 import { CATEGORIAS, LISTA_CATEGORIAS } from '../../constants/negocio';
-import { useAuthStore } from '../../store/authStore';
+import { selectEsAdmin, useAuthStore } from '../../store/authStore';
 import { selectCantidadTotal, useCartStore } from '../../store/cartStore';
 import styles from './Header.module.scss';
 
@@ -8,6 +8,8 @@ import styles from './Header.module.scss';
 export function Header() {
   const cantidad = useCartStore(selectCantidadTotal);
   const cliente = useAuthStore((s) => s.cliente);
+  // El acceso al panel solo se muestra a cuentas con permisos (el backend vuelve a validarlo con el JWT).
+  const esAdmin = useAuthStore(selectEsAdmin);
 
   return (
     <>
@@ -37,9 +39,11 @@ export function Header() {
 
         <nav className={styles.accountNav} aria-label="Cuenta y carrito">
           <ul>
-            <li>
-              <NavLink to="/admin">Admin</NavLink>
-            </li>
+            {esAdmin && (
+              <li>
+                <NavLink to="/admin">Admin</NavLink>
+              </li>
+            )}
             <li>
               <NavLink to="/cuenta">{cliente ? cliente.nombre.split(' ')[0] : 'Ingresar'}</NavLink>
             </li>

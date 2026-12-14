@@ -1,13 +1,13 @@
 import { useState } from 'react';
 import { API_BASE_URL, ERROR_CONEXION } from '../../config';
-import { useAdminAuthStore } from '../../store/adminAuthStore';
+import { useAuthStore } from '../../store/authStore';
 import { useToastStore } from '../../store/toastStore';
 import { Modal } from '../ui/Modal';
 
 /** Confirmación de borrado → DELETE /admin/productos/{id} (baja lógica en el backend). */
 export function EliminarDialog({ producto, onCerrar, onEliminado }) {
-  const token = useAdminAuthStore((s) => s.token);
-  const salir = useAdminAuthStore((s) => s.salir);
+  const token = useAuthStore((s) => s.token);
+  const salir = useAuthStore((s) => s.salir);
   const mostrarAviso = useToastStore((s) => s.mostrar);
   const [eliminando, setEliminando] = useState(false);
   const [error, setError] = useState(null);
